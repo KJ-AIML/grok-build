@@ -1,3 +1,7 @@
+> Tracer notice: This describes the upstream xAI npm package @xai-official/grok.
+> Tracer has no official npm package yet - build Tracer from source (see the
+> repository README.md).
+
 # @xai-official/grok-darwin-arm64
 
 Platform-specific binary for [`@xai-official/grok`](https://www.npmjs.com/package/@xai-official/grok) on darwin-arm64.

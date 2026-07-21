@@ -1,140 +1,145 @@
-<div align="center">
+# Tracer
 
-<h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://media.x.ai/v1/website/spacexai-symbol-white-transparent-0c31957f.png">
-    <source media="(prefers-color-scheme: light)" srcset="https://media.x.ai/v1/website/spacexai-symbol-black-transparent-6435cf42.png">
-    <img alt="SpaceXAI logo" src="https://media.x.ai/v1/website/spacexai-symbol-black-transparent-6435cf42.png" width="96">
-  </picture>
-  <br>
-  Grok Build (<code>grok</code>)
-</h1>
+**Trace intent into working software.**
 
-**Grok Build** is SpaceXAI's terminal-based AI coding agent. It runs as a
-full-screen TUI that understands your codebase, edits files, executes shell
-commands, searches the web, and manages long-running tasks — interactively,
-headlessly for scripting/CI, or embedded in editors via the Agent Client
-Protocol (ACP).
+Tracer is a local-first agent execution environment for planning, running,
+inspecting, and controlling AI-assisted software development workflows. It runs
+as a full-screen terminal UI, headlessly for scripting/CI, and embedded in
+editors via the Agent Client Protocol (ACP).
 
-[Installing the released binary](#installing-the-released-binary) ·
-[Building from source](#building-from-source) ·
-[Documentation](#documentation) ·
-[Repository layout](#repository-layout) ·
-[Development](#development) ·
-[Contributing](#contributing) ·
-[License](#license)
+Tracer is an independent fork of the upstream **Grok Build** project. See
+[`UPSTREAM.md`](UPSTREAM.md) for full provenance. **xAI** is supported as a
+model provider; Tracer is not affiliated with, sponsored by, or endorsed by xAI.
 
-![Grok Build TUI](https://media.x.ai/v1/website/universe-tui-screenshot-6f7a0837.png)
+> **Distribution status (unresolved):** a Tracer-owned install host and package
+> registry are not yet established. Where a Tracer distribution URL is unknown it
+> is marked _unresolved_ rather than invented. Building from source is the
+> supported path for this fork.
 
-**Learn more about Grok Build at [x.ai/cli](https://x.ai/cli)**
+## What Tracer does
 
-This repository contains the Rust source for the `grok` CLI/TUI and its agent
-runtime. It is synced periodically from the SpaceXAI monorepo.
+- Interactive terminal UI for agentic coding sessions
+- Headless / scripted execution for CI
+- Editor embedding via ACP
+- Tool execution: file editing, search, shell, web search
+- Session history and memory
+- Skills, plugins, hooks, and MCP server support
+- Configuration management
 
-A small `SOURCE_REV` file at the root records the full monorepo commit SHA
-for the version of the code present in this tree.
+These capabilities are present in this repository; see the source under `crates/`.
 
-</div>
+## Installation
 
----
-
-## Installing the released binary
-
-Prebuilt binaries are published for macOS, Linux, and Windows:
-
-```sh
-curl -fsSL https://x.ai/cli/install.sh | bash   # macOS / Linux / Git Bash
-irm https://x.ai/cli/install.ps1 | iex          # Windows PowerShell
-grok --version
-```
-
-See the [changelog](https://x.ai/build/changelog) for the latest fixes,
-features, and improvements in each release.
-
-## Building from source
+_Build from source_ is the supported path (Tracer install host _unresolved_).
 
 Requirements:
 
-- **Rust** — the toolchain is pinned by [`rust-toolchain.toml`](rust-toolchain.toml);
-  `rustup` installs it automatically on first build.
+- **Rust** — toolchain pinned by [`rust-toolchain.toml`](rust-toolchain.toml)
+  (stable 1.92.0); `rustup` installs it automatically on first build.
 - **[DotSlash](https://dotslash-cli.com)** — required so hermetic tools under
   [`bin/`](bin/) (notably [`bin/protoc`](bin/protoc)) can download and run.
-  Install it and ensure `dotslash` is on your `PATH` **before** building:
-
-  ```sh
-  cargo install dotslash
-  # or: prebuilt packages — https://dotslash-cli.com/docs/installation/
-  /usr/bin/env dotslash --help   # sanity check
-  ```
-
 - **protoc** — proto codegen resolves [`bin/protoc`](bin/protoc) via DotSlash,
   or falls back to a `protoc` on `PATH` / `$PROTOC`.
-- macOS and Linux are supported build hosts; Windows builds are best-effort
-  and not currently tested from this tree.
+- macOS and Linux are supported build hosts; Windows builds are best-effort.
 
 ```sh
-cargo run -p xai-grok-pager-bin              # build + launch the TUI
-cargo build -p xai-grok-pager-bin --release  # release binary: target/release/xai-grok-pager
-cargo check -p xai-grok-pager-bin            # fast validation
+cargo run   -p xai-grok-pager-bin              # build + launch the TUI
+cargo build -p xai-grok-pager-bin --release    # release binary: target/release/tracer
+cargo check -p xai-grok-pager-bin              # fast validation
 ```
 
-The binary artifact is named `xai-grok-pager`; official installs ship it as
-`grok`. On first launch it opens your browser to authenticate — see the
-[authentication guide](crates/codegen/xai-grok-pager/docs/user-guide/02-authentication.md).
+The release artifact is `target/release/tracer` — the canonical executable.
 
-## Documentation
+## Quick start
 
-Full online documentation is available at
-[docs.x.ai/build/overview](https://docs.x.ai/build/overview).
+```sh
+cargo run -p xai-grok-pager-bin   # launch the TUI
+# after a release build:
+./target/release/tracer --version
+./target/release/tracer --help
+```
 
-The user guide ships with the pager crate:
-[`crates/codegen/xai-grok-pager/docs/user-guide/`](crates/codegen/xai-grok-pager/docs/user-guide/)
-— getting started, keyboard shortcuts, slash commands, configuration, theming,
-MCP servers, skills, plugins, hooks, headless mode, sandboxing, and more.
+On first launch, Tracer opens a browser to authenticate with the configured
+model provider.
 
-## Repository layout
+## CLI usage
 
-| Path | Contents |
-|------|----------|
-| `crates/codegen/xai-grok-pager-bin` | Composition-root package; builds the `xai-grok-pager` binary |
-| `crates/codegen/xai-grok-pager` | The TUI: scrollback, prompt, modals, rendering |
-| `crates/codegen/xai-grok-shell` | Agent runtime + leader/stdio/headless entry points |
-| `crates/codegen/xai-grok-tools` | Tool implementations (terminal, file edit, search, ...) |
-| `crates/codegen/xai-grok-workspace` | Host filesystem, VCS, execution, checkpoints |
-| `crates/codegen/...` | The rest of the CLI crate closure (config, MCP, markdown, sandbox, ...) |
-| `crates/common/`, `crates/build/`, `prod/mc/` | Small shared leaf crates pulled in by the closure |
-| `third_party/` | Vendored upstream source (Mermaid diagram stack) — see below |
+```sh
+tracer                  # interactive TUI
+tracer agent            # headless agent
+tracer agent --stdio    # ACP stdio agent (for editor embedding)
+tracer --version
+tracer --help
+tracer completions <shell>   # emit shell completions (bash/zsh/fish/...)
+```
 
-> [!IMPORTANT]
-> The root `Cargo.toml` (workspace members, dependency versions, lints,
-> profiles) is **generated** — treat it as read-only. Prefer editing per-crate
-> `Cargo.toml` files.
+## Configuration
+
+Tracer currently reads configuration from `~/.grok/` (config, logs, debug,
+hooks, plugins) — the upstream default. A read-old/write-new migration to
+`~/.tracer/` is planned; see [`MIGRATION.md`](MIGRATION.md).
+
+Provider credentials use **provider-specific** environment variables (for
+example `XAI_API_KEY` for the xAI provider) and are intentionally not renamed.
+
+## Supported providers
+
+- **xAI** — Grok models via `api.x.ai`. Provider-facing wire identifiers
+  (`XAI_API_KEY`, Grok model IDs, the `grok-shell` User-Agent, the
+  `x-grok-client-identifier` header, the `ai.xai.grok_code` telemetry scope)
+  are preserved as provider/protocol contracts — see
+  [`docs/rebrand/remaining-upstream-references.md`](docs/rebrand/remaining-upstream-references.md).
+
+OpenAI-compatible providers are also configurable.
+
+## Skills, plugins, MCP, subagents
+
+Tracer supports skills, plugins, hooks, MCP servers, and subagents. The user
+guide ships under
+[`crates/codegen/xai-grok-pager/docs/user-guide/`](crates/codegen/xai-grok-pager/docs/user-guide/).
 
 ## Development
 
 ```sh
-cargo check -p <crate>        # always target specific crates; full-workspace builds are slow
-cargo test -p xai-grok-config # per-crate tests
-cargo clippy -p <crate>       # lint config: clippy.toml at the repo root
-cargo fmt --all               # rustfmt.toml at the repo root
+cargo check  -p <crate>        # always target specific crates; full-workspace builds are slow
+cargo test   -p <crate>
+cargo clippy -p <crate>
+cargo fmt    --all
 ```
 
-## Contributing
+The root `Cargo.toml` is **generated** — edit per-crate `Cargo.toml` files.
+Crate package names currently retain the upstream `xai-grok-*` prefix pending a
+generator-driven workspace migration; see [`docs/rebrand/`](docs/rebrand/).
 
-> [!NOTE]
-> External contributions are not accepted. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+## Architecture
+
+| Path | Contents |
+|---|---|
+| `crates/codegen/xai-grok-pager-bin` | Composition-root binary (`tracer`) |
+| `crates/codegen/xai-grok-pager` | The TUI: scrollback, prompt, modals, rendering |
+| `crates/codegen/xai-grok-shell` | Agent runtime + leader/stdio/headless entry points |
+| `crates/codegen/xai-grok-tools` | Tool implementations (terminal, file edit, search, ...) |
+| `crates/codegen/xai-grok-workspace` | Host filesystem, VCS, execution, checkpoints |
+| `crates/common/`, `crates/build/`, `prod/mc/` | Shared leaf crates |
+| `third_party/` | Vendored upstream source |
+
+## Migration from the upstream-branded build
+
+See [`MIGRATION.md`](MIGRATION.md). In summary:
+
+- Executable: `grok` → `tracer` (no deprecated alias).
+- Config: `~/.grok/` → `~/.tracer/` (read-old/write-new; planned).
+- Provider env vars (`XAI_API_KEY`, …) unchanged.
+
+## Upstream attribution
+
+Tracer is an independent fork of Grok Build. First-party code is licensed under
+the Apache License, Version 2.0. See [`UPSTREAM.md`](UPSTREAM.md),
+[`LICENSE`](LICENSE), [`THIRD-PARTY-NOTICES`](THIRD-PARTY-NOTICES), and
+[`docs/rebrand/`](docs/rebrand/). "xAI" and "Grok" are the property of their
+respective owners.
 
 ## License
 
-First-party code in this repository is licensed under the **Apache License,
-Version 2.0** — see [`LICENSE`](LICENSE).
-
-Third-party and vendored code remains under its original licenses. See:
-
-- [`THIRD-PARTY-NOTICES`](THIRD-PARTY-NOTICES) — crates.io / git dependencies,
-  bundled UI themes, and **in-tree source ports** (including openai/codex and
-  sst/opencode tool implementations)
-- [`crates/codegen/xai-grok-tools/THIRD_PARTY_NOTICES.md`](crates/codegen/xai-grok-tools/THIRD_PARTY_NOTICES.md)
-  — crate-local notice for the codex and opencode ports (license texts +
-  Apache §4(b) change notice)
-- [`third_party/NOTICE`](third_party/NOTICE) — vendored Mermaid-stack index
+First-party code: Apache License, Version 2.0. Third-party and vendored code
+retains its original licenses — see [`THIRD-PARTY-NOTICES`](THIRD-PARTY-NOTICES).

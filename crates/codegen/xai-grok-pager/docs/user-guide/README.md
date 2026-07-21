@@ -1,3 +1,8 @@
+> Tracer distribution notice: Tracer has no official prebuilt binaries, npm
+> package, or automatic update channel yet - build from source (see the
+> repository README.md). Any x.ai/cli install commands or @xai-official/grok
+> references below are upstream xAI distribution, not Tracer-owned channels.
+
 # Grok Build User Guide
 
 Learn how to install, configure, and extend Grok Build, the terminal-based AI coding assistant from SpaceXAI.

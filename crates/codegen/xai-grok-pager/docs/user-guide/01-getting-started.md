@@ -1,3 +1,8 @@
+> Tracer distribution notice: Tracer has no official prebuilt binaries, npm
+> package, or automatic update channel yet - build from source (see the
+> repository README.md). Any x.ai/cli install commands or @xai-official/grok
+> references below are upstream xAI distribution, not Tracer-owned channels.
+
 # Getting Started
 
 Grok Build is a terminal-based AI coding assistant from SpaceXAI. It runs as a TUI (Terminal User Interface) that understands your codebase, executes shell commands, edits files, searches the web, and manages tasks.
