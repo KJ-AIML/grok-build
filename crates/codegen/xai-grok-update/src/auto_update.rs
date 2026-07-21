@@ -25,7 +25,7 @@ pub enum UpdateRunMode {
 
 const PROMPT_UPDATE_NOW: &str = "Update now? [Y/n/d]";
 const MSG_AUTO_UPDATE_BACKGROUND: &str = "Auto-update running in background.";
-const MSG_RUN_UPDATE_MANUAL: &str = "Run `grok update` to get the latest version.";
+const MSG_RUN_UPDATE_MANUAL: &str = "Run `tracer update` to get the latest version.";
 /// Manual-install one-liner for this platform's bootstrap installer.
 fn manual_install_cmd() -> &'static str {
     if cfg!(windows) {
@@ -65,10 +65,7 @@ pub fn print_update_status(status: &UpdateStatus, json: bool) -> anyhow::Result<
     }
 
     if let Some(error) = status.error.as_deref() {
-        println!(
-            "Grok Build - v{} [{}]",
-            status.current_version, status.channel
-        );
+        println!("Tracer - v{} [{}]", status.current_version, status.channel);
         println!("Update check failed: {error}");
         return Ok(());
     }
@@ -78,28 +75,41 @@ pub fn print_update_status(status: &UpdateStatus, json: bool) -> anyhow::Result<
     if status.update_available {
         if let Some(latest_version) = status.latest_version.as_deref() {
             println!(
-                "A new version of Grok Build is available: {} -> {}{}",
+                "A new version of Tracer is available: {} -> {}{}",
                 status.current_version, latest_version, channel_label
             );
         } else {
-            println!("A new version of Grok Build is available.");
+            println!("A new version of Tracer is available.");
         }
         return Ok(());
     }
 
     if let Some(latest_version) = status.latest_version.as_deref() {
         println!(
-            "Grok Build - v{} (latest: {}){}",
+            "Tracer - v{} (latest: {}){}",
             status.current_version, latest_version, channel_label
         );
         return Ok(());
     }
 
-    println!("Grok Build - v{}{}", status.current_version, channel_label);
+    println!("Tracer - v{}{}", status.current_version, channel_label);
     Ok(())
 }
 
 pub async fn check_update_status(update_config: &UpdateConfig) -> UpdateStatus {
+    // Default Tracer backend: never contact upstream distribution channels.
+    if !crate::source_build::upstream_distribution_enabled() {
+        return crate::source_build::unavailable_update_status(
+            get_installed_grok_version(),
+            update_config.channel.clone(),
+        );
+    }
+    check_update_status_upstream(update_config).await
+}
+
+/// Preserved upstream status check (not selected by the default Tracer backend).
+#[allow(dead_code)]
+async fn check_update_status_upstream(update_config: &UpdateConfig) -> UpdateStatus {
     let installer = get_installer().await.map(|value| value.to_string());
     let current_version = get_installed_grok_version();
     let current_config = config::load_config().await;
@@ -173,6 +183,17 @@ pub async fn check_update_status(update_config: &UpdateConfig) -> UpdateStatus {
 /// on the installer (via `installer_allows_downgrade`) so npm is never
 /// downgraded — the decision depends on the installer, never the caller.
 pub async fn auto_update_target(update_config: &UpdateConfig) -> Option<(&'static str, String)> {
+    if !crate::source_build::upstream_distribution_enabled() {
+        return None;
+    }
+    auto_update_target_upstream(update_config).await
+}
+
+/// Preserved upstream auto-update target resolution (not selected by default).
+#[allow(dead_code)]
+async fn auto_update_target_upstream(
+    update_config: &UpdateConfig,
+) -> Option<(&'static str, String)> {
     let installer = get_installer().await?;
     let current = get_installed_grok_version();
     let latest = fetch_latest_version(installer, update_config).await.ok()?;
@@ -215,6 +236,20 @@ pub struct EnsureLatestOutcome {
 /// re-download is NOT fixed there; only the symlink layout can prove the
 /// disk is current without exec'ing the binary.
 pub async fn ensure_latest_on_disk(update_config: &UpdateConfig) -> Result<EnsureLatestOutcome> {
+    if !crate::source_build::upstream_distribution_enabled() {
+        return Ok(EnsureLatestOutcome {
+            installed: None,
+            relaunch_needed: false,
+        });
+    }
+    ensure_latest_on_disk_upstream(update_config).await
+}
+
+/// Preserved upstream disk-convergence path (not selected by default).
+#[allow(dead_code)]
+async fn ensure_latest_on_disk_upstream(
+    update_config: &UpdateConfig,
+) -> Result<EnsureLatestOutcome> {
     let mut outcome = EnsureLatestOutcome {
         installed: None,
         relaunch_needed: false,
@@ -387,6 +422,15 @@ impl BackgroundUpdateCheck {
 /// TUI, the leader's hourly checker) already put the target version on disk,
 /// no download is started — only the restart hint is surfaced.
 pub async fn check_update_background(update_config: &UpdateConfig) -> BackgroundUpdateCheck {
+    if !crate::source_build::upstream_distribution_enabled() {
+        return BackgroundUpdateCheck::none();
+    }
+    check_update_background_upstream(update_config).await
+}
+
+/// Preserved upstream background update check (not selected by default).
+#[allow(dead_code)]
+async fn check_update_background_upstream(update_config: &UpdateConfig) -> BackgroundUpdateCheck {
     let Some(installer) = get_installer().await else {
         return BackgroundUpdateCheck::none();
     };
@@ -469,6 +513,19 @@ pub async fn run_update_if_available(
     interactive: bool,
     update_config: &UpdateConfig,
 ) -> Result<bool> {
+    if !crate::source_build::upstream_distribution_enabled() {
+        return Ok(false);
+    }
+    run_update_if_available_upstream(run_mode, interactive, update_config).await
+}
+
+/// Preserved upstream startup update check (not selected by default).
+#[allow(dead_code)]
+async fn run_update_if_available_upstream(
+    run_mode: UpdateRunMode,
+    interactive: bool,
+    update_config: &UpdateConfig,
+) -> Result<bool> {
     let Some(inst) = get_installer().await else {
         // Skip update check if no known installer.
         return Ok(false);
@@ -525,7 +582,7 @@ pub async fn run_update_if_available(
     let channel_label = format!(" [{}]", update_config.channel);
     if auto_update {
         eprintln!(
-            "A new version of Grok Build is available: {} -> {}{}",
+            "A new version of Tracer is available: {} -> {}{}",
             current_version, latest_version, channel_label
         );
         if interactive {
@@ -553,7 +610,7 @@ pub async fn run_update_if_available(
             return Ok(false);
         }
         eprintln!(
-            "A new version of Grok Build is available: {} -> {}{}",
+            "A new version of Tracer is available: {} -> {}{}",
             current_version, latest_version, channel_label
         );
         if interactive {
@@ -2235,6 +2292,11 @@ fn install_npm(target: Option<&str>, channel: &str, npm_registry: Option<&str>) 
     Ok(())
 }
 
+/// User-facing confirmation after a local channel preference is persisted.
+pub fn channel_preference_set_message(channel: &str) -> String {
+    format!("Update channel preference set to {channel}.")
+}
+
 pub async fn apply_channel_switch(channel_switch: Option<&str>, update_config: &mut UpdateConfig) {
     if let Some(ch) = channel_switch
         && update_config.channel != ch
@@ -2244,7 +2306,8 @@ pub async fn apply_channel_switch(channel_switch: Option<&str>, update_config: &
         })
         .await;
         update_config.channel = ch.to_string();
-        eprintln!("Switched to {} channel.", ch);
+        // Preference is local/config-only; does not contact upstream distribution.
+        eprintln!("{}", channel_preference_set_message(ch));
     }
 }
 
@@ -2262,7 +2325,23 @@ pub async fn run_update(
     channel_switch: Option<&str>,
     update_config: &mut UpdateConfig,
 ) -> Result<Option<String>> {
+    // Channel preference updates are local/config-only and remain non-destructive.
     apply_channel_switch(channel_switch, update_config).await;
+    if !crate::source_build::upstream_distribution_enabled() {
+        let _ = (force, pinned_version);
+        return Ok(None);
+    }
+    run_update_upstream(force, pinned_version, channel_switch, update_config).await
+}
+
+/// Preserved upstream `update` implementation (not selected by default).
+#[allow(dead_code)]
+async fn run_update_upstream(
+    force: bool,
+    pinned_version: Option<&str>,
+    channel_switch: Option<&str>,
+    update_config: &mut UpdateConfig,
+) -> Result<Option<String>> {
     let installer = match get_installer().await {
         Some(i) => i,
         None => {
@@ -4201,7 +4280,7 @@ mod tests {
         );
         assert_eq!(
             MSG_RUN_UPDATE_MANUAL,
-            "Run `grok update` to get the latest version."
+            "Run `tracer update` to get the latest version."
         );
     }
 

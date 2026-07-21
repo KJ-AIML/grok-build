@@ -1,5 +1,14 @@
 #!/bin/bash
 #
+# Tracer source-build guard: this is an UPSTREAM xAI/Grok enterprise installer
+# that downloads from https://x.ai/cli. Tracer has no official distribution
+# channel; build from source (see README.md). Set
+# TRACER_ALLOW_UPSTREAM_INSTALLER=1 to run the upstream installer anyway.
+if [ -z "${TRACER_ALLOW_UPSTREAM_INSTALLER:-}" ]; then
+  echo "Tracer is source-installed; this upstream xAI installer is disabled. Build from source (see README.md)." >&2
+  exit 0
+fi
+#
 # Grok CLI installer (enterprise channel) — https://x.ai/cli/enterprise-install.sh
 #
 # Standalone installer for the enterprise channel. This is intentionally a full

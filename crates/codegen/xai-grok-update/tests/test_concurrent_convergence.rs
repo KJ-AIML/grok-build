@@ -147,15 +147,12 @@ fn setup_gh_release(running_version: &str) -> FakeBinGuard {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Convergence: ensure_latest_on_disk downloads once, then every subsequent
-// pass (the leader's hourly re-entry) converges without re-downloading.
-// This is the e2e companion to the decision-level tests in
-// test_downgrade_matrix.rs — it asserts on actual download invocations.
+// Public distribution entry points — Tracer source-build disabled backend
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[tokio::test]
 #[serial]
-async fn ensure_latest_downloads_once_then_converges_without_redownload() {
+async fn ensure_latest_disabled_never_downloads() {
     if !can_exec_shell_scripts() {
         eprintln!("skipping: shell scripts cannot execute in this sandbox");
         return;
@@ -164,90 +161,35 @@ async fn ensure_latest_downloads_once_then_converges_without_redownload() {
     g.set_stable_only_stdout("v0.2.7\n");
     let cfg = make_update_config("stable");
 
-    // Pass 1: disk is empty → downloads and installs.
     let first = ensure_latest_on_disk(&cfg).await.unwrap();
-    assert_eq!(first.installed.as_deref(), Some("0.2.7"));
-    assert!(first.relaunch_needed, "running 0.2.5 < disk 0.2.7");
-    assert_eq!(gh_download_count(&g), 1, "first pass downloads");
-    assert_eq!(installed_on_disk_version().as_deref(), Some("0.2.7"));
-
-    // Pass 2 (the pre-fix hourly re-download): disk already current →
-    // no download, but the stale running process still gets the relaunch
-    // signal.
-    let second = ensure_latest_on_disk(&cfg).await.unwrap();
-    assert_eq!(second.installed, None, "second pass must not re-download");
-    assert!(second.relaunch_needed, "still running 0.2.5 < disk 0.2.7");
+    assert_eq!(first.installed, None);
+    assert!(!first.relaunch_needed);
     assert_eq!(
         gh_download_count(&g),
-        1,
-        "hourly re-entry must not download again"
+        0,
+        "disabled backend must not download"
     );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Convergence: explicit `grok update` (the Ctrl+U fallback path) finds the
-// binary another process already installed and skips the download — while
-// still returning the target version so stale leaders get signalled.
-// ─────────────────────────────────────────────────────────────────────────────
-
 #[tokio::test]
 #[serial]
-async fn run_update_skips_download_when_disk_already_current() {
+async fn run_update_disabled_is_non_destructive() {
     if !can_exec_shell_scripts() {
         eprintln!("skipping: shell scripts cannot execute in this sandbox");
         return;
     }
     let g = setup_gh_release("0.2.5");
     g.set_stable_only_stdout("v0.2.7\n");
-    // Another process (TUI background download) already installed 0.2.7.
     fake_managed_install("0.2.7");
     let mut cfg = make_update_config("stable");
 
-    let result = run_update(false, None, None, &mut cfg).await.unwrap();
-
-    assert_eq!(
-        result.as_deref(),
-        Some("0.2.7"),
-        "run_update must still report the on-disk target so the caller \
-         signals stale leaders to relaunch"
-    );
-    assert_eq!(
-        gh_download_count(&g),
-        0,
-        "a binary someone else installed must not be downloaded again"
-    );
+    let result = run_update(true, None, Some("alpha"), &mut cfg)
+        .await
+        .unwrap();
+    assert!(result.is_none());
+    assert_eq!(cfg.channel, "alpha");
+    assert_eq!(gh_download_count(&g), 0, "force/channel must not download");
 }
-
-#[tokio::test]
-#[serial]
-async fn run_update_force_still_redownloads_when_disk_current() {
-    if !can_exec_shell_scripts() {
-        eprintln!("skipping: shell scripts cannot execute in this sandbox");
-        return;
-    }
-    let g = setup_gh_release("0.2.7");
-    g.set_stable_only_stdout("v0.2.7\n");
-    fake_managed_install("0.2.7");
-    let mut cfg = make_update_config("stable");
-
-    let result = run_update(true, None, None, &mut cfg).await.unwrap();
-
-    assert_eq!(result.as_deref(), Some("0.2.7"));
-    assert_eq!(
-        gh_download_count(&g),
-        1,
-        "--force must bypass the disk-current skip and reinstall"
-    );
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Installer gating: the disk-version probe must only be trusted for
-// installers that actually maintain the managed `~/.grok/bin/grok` symlink
-// (internal, gh-release). For npm, a symlink left over from a previous
-// internal install LIES about the npm install's version — and in the worst
-// direction (leftover "newer" than the registry) it would silently suppress
-// npm updates forever.
-// ─────────────────────────────────────────────────────────────────────────────
 
 fn setup_npm(running_version: &str) -> FakeBinGuard {
     let _ = test_home();
@@ -260,59 +202,23 @@ fn setup_npm(running_version: &str) -> FakeBinGuard {
 
 #[tokio::test]
 #[serial]
-async fn npm_update_not_suppressed_by_leftover_newer_internal_symlink() {
+async fn npm_public_update_paths_do_not_install() {
     if !can_exec_shell_scripts() {
         eprintln!("skipping: shell scripts cannot execute in this sandbox");
         return;
     }
     let g = setup_npm("0.2.5");
     g.set_stdout("\"0.2.7\"\n");
-    // Leftover symlink from a previous internal install, claiming to be
-    // NEWER than the npm registry. It says nothing about the npm-managed
-    // global install and must be ignored for npm staleness decisions.
     fake_managed_install("0.2.9");
     let mut cfg = make_update_config("stable");
 
     let result = run_update(false, None, None, &mut cfg).await.unwrap();
-
-    assert_eq!(
-        result.as_deref(),
-        Some("0.2.7"),
-        "npm update must proceed despite the lying leftover symlink"
-    );
-    assert!(
-        g.args_log().iter().any(|l| l.contains("i -g")),
-        "npm install must actually run: {:?}",
-        g.args_log()
-    );
-}
-
-#[tokio::test]
-#[serial]
-async fn ensure_latest_npm_ignores_leftover_internal_symlink() {
-    if !can_exec_shell_scripts() {
-        eprintln!("skipping: shell scripts cannot execute in this sandbox");
-        return;
-    }
-    let g = setup_npm("0.2.5");
-    g.set_stdout("\"0.2.7\"\n");
-    fake_managed_install("0.2.9");
-    let cfg = make_update_config("stable");
-
+    assert!(result.is_none());
     let outcome = ensure_latest_on_disk(&cfg).await.unwrap();
-
-    assert_eq!(
-        outcome.installed.as_deref(),
-        Some("0.2.7"),
-        "npm leader pass must install despite the lying leftover symlink"
-    );
+    assert!(outcome.installed.is_none());
     assert!(
-        outcome.relaunch_needed,
-        "running 0.2.5 < freshly installed 0.2.7"
-    );
-    assert!(
-        g.args_log().iter().any(|l| l.contains("i -g")),
-        "npm install must actually run: {:?}",
+        !g.args_log().iter().any(|l| l.contains("i -g")),
+        "npm install must not run: {:?}",
         g.args_log()
     );
 }
@@ -359,14 +265,12 @@ async fn disk_probe_rejects_dangling_symlink() {
 
 #[tokio::test]
 #[serial]
-async fn ensure_latest_repairs_dangling_symlink_by_downloading() {
+async fn ensure_latest_disabled_does_not_repair_via_upstream_download() {
     if !can_exec_shell_scripts() {
         eprintln!("skipping: shell scripts cannot execute in this sandbox");
         return;
     }
-    // Dangling symlink + stale running process: the probe returns None, so
-    // the decision falls back to the running version and the download runs,
-    // repairing the install instead of wedging on "already up to date".
+    // Source-build backend: dangling symlink is left alone (no upstream repair).
     let g = setup_gh_release("0.2.5");
     g.set_stable_only_stdout("v0.2.7\n");
     let home = test_home();
@@ -381,17 +285,9 @@ async fn ensure_latest_repairs_dangling_symlink_by_downloading() {
 
     let outcome = ensure_latest_on_disk(&cfg).await.unwrap();
 
-    assert_eq!(
-        outcome.installed.as_deref(),
-        Some("0.2.7"),
-        "dangling symlink must be repaired by an actual download"
-    );
-    assert_eq!(gh_download_count(&g), 1);
-    assert_eq!(
-        installed_on_disk_version().as_deref(),
-        Some("0.2.7"),
-        "probe healthy again after the repair install"
-    );
+    assert!(outcome.installed.is_none());
+    assert!(!outcome.relaunch_needed);
+    assert_eq!(gh_download_count(&g), 0);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
