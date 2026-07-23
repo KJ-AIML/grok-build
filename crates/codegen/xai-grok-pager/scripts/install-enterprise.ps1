@@ -1,3 +1,8 @@
+# Tracer source-build notice: this is an UPSTREAM xAI/Grok enterprise
+# installer that downloads from https://x.ai/cli. Tracer has no official
+# distribution channel; build from source (see README.md). Tracer docs do
+# not instruct running this script. [UPSTREAM-ONLY]
+
 #
 # Grok CLI installer (enterprise channel) for PowerShell — https://x.ai/cli/enterprise-install.ps1
 #

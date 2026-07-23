@@ -1005,7 +1005,7 @@ async fn run_agent_command(
     let is_leader = matches!(agent_args.mode, Some(AgentCmd::Leader(_)));
     if !is_stdio && !is_leader {
         eprintln!(
-            "Grok Build (pager) - v{}",
+            "Tracer - v{}",
             xai_grok_version::display_version_with_commit(
                 env!("VERSION_WITH_COMMIT"),
                 xai_grok_update::channel_label(),
@@ -2148,7 +2148,7 @@ fn get_channel_switch(alpha: bool, stable: bool, enterprise: bool) -> Option<&'s
         None
     }
 }
-/// Handle `grok-pager update [--check] [--json] [--force-reinstall] [--version X] [--alpha|--stable|--enterprise]`.
+/// Handle `tracer update [--check] [--json] [--force-reinstall] [--version X] [--alpha|--stable|--enterprise]`.
 async fn run_update_command(
     check: bool,
     json: bool,
@@ -2157,10 +2157,20 @@ async fn run_update_command(
     channel_switch: Option<&str>,
     base_update_config: &UpdateConfig,
 ) -> Result<()> {
+    let mut update_config = base_update_config.clone();
+    // Default Tracer backend: informational no-op (no upstream contact/download/install).
+    // Channel switches remain local/config-only and non-destructive.
+    // `--json` is accepted without `--check` here because the response is always
+    // the stable unavailable payload.
+    if !xai_grok_update::upstream_distribution_enabled() {
+        auto_update::apply_channel_switch(channel_switch, &mut update_config).await;
+        let _ = (check, force_reinstall, version);
+        xai_grok_update::print_cli_update_response(json);
+        return Ok(());
+    }
     if json && !check {
         anyhow::bail!("--json requires --check");
     }
-    let mut update_config = base_update_config.clone();
     if check {
         if version.is_some() {
             anyhow::bail!("--version cannot be used with --check");

@@ -1,3 +1,7 @@
+> Tracer notice: This describes the upstream xAI npm package @xai-official/grok.
+> Tracer has no official npm package yet - build Tracer from source (see the
+> repository README.md).
+
 # Grok
 
 Bring Grok into your terminal. Fast, flicker-free CLI built for plans, subagents, and parallel work.

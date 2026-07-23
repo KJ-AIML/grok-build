@@ -1,6 +1,15 @@
 //! Subprocess-based integration tests using fake `npm` / `gh` shell scripts
 //! placed first on `PATH`.
 //!
+//! These tests exercise **preserved internal** helpers
+//! (`fetch_npm_tag_for_test`, `fetch_npm_version_for_test`,
+//! `install_npm_for_test`, `fetch_gh_release_version`) that remain reachable
+//! for parsing/version logic. They do **not** exercise the public Tracer
+//! distribution entry points (`check_update_status`, `run_update`,
+//! `run_update_if_available`), which select the source-build disabled backend
+//! and are covered by `test_source_build_disabled.rs` /
+//! `test_check_status_regression.rs`.
+//!
 //! `auto_update::install_npm` and `version::fetch_npm_tag` spawn `npm` by
 //! bare name (`Command::new("npm")`). To test them without touching the real
 //! npm registry, we install a tempdir-resident shell script named `npm`

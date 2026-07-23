@@ -202,6 +202,16 @@ async fn enforce_minimum_version(
 
     info!(%current, %minimum, "minimum_version: below floor; attempting auto-update");
 
+    // Tracer source-build: never contact upstream distribution to satisfy a floor.
+    if !crate::source_build::upstream_distribution_enabled() {
+        warn!(
+            %current,
+            %minimum,
+            "minimum_version: upstream distribution disabled in source build"
+        );
+        return Err(MinimumVersionError::AutoUpdateDisabled { current, minimum });
+    }
+
     // `None` is "default on"; only explicit `false` opts out.
     let cfg = config::load_config().await;
     if cfg.cli.auto_update == Some(false) {

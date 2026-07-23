@@ -137,9 +137,56 @@ fn run_installer(install_sh: &Path, home: &Path, fakebin: &Path, mode: &str, she
         .env("GROK_BIN_DIR", home.join(".grok").join("bin"))
         .env("GROK_CHANNEL", "stable")
         .env("FAKE_MODE", mode)
+        // These tests intentionally exercise the preserved upstream installer
+        // body (fake curl, no real network). Default Tracer builds keep the
+        // guard enabled unless this opt-in is set.
+        .env("TRACER_ALLOW_UPSTREAM_INSTALLER", "1")
         .status()
         .expect("spawn bash install.sh");
     status.success()
+}
+
+/// Default Tracer policy: `install.sh` refuses upstream distribution without
+/// the explicit opt-in env var (no download / shell-rc rewrite).
+#[test]
+fn install_sh_disabled_by_default_without_opt_in() {
+    let Some(install_sh) = install_sh_path() else {
+        eprintln!("skipping: install.sh not found relative to crate; run under cargo");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let fakebin = tmp.path().join("fakebin");
+    std::fs::create_dir_all(&fakebin).unwrap();
+    // A curl that would fail the test if contacted.
+    let curl = fakebin.join("curl");
+    std::fs::write(&curl, "#!/bin/sh\necho 'curl should not run' >&2\nexit 99\n").unwrap();
+    std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let path_env = format!("{}:/usr/bin:/bin", fakebin.display());
+    let output = Command::new("/bin/bash")
+        .arg(&install_sh)
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", path_env)
+        .env("SHELL", "/bin/bash")
+        .output()
+        .expect("spawn bash install.sh");
+    assert!(
+        output.status.success(),
+        "guarded install.sh must exit 0, got {:?}",
+        output.status
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Tracer is source-installed"),
+        "expected source-build guard message, got: {stderr}"
+    );
+    assert!(
+        !stderr.contains("curl should not run"),
+        "install.sh must not invoke curl when guard is active: {stderr}"
+    );
 }
 
 fn installer_block_count(body: &str) -> usize {
