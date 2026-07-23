@@ -113,10 +113,12 @@ jobs:
 
       - name: cargo test -p xai-grok-pager --lib completions_cmd
         id: test_completions
+        if: always() && steps.check.outcome == 'success'
         run: cargo test -p xai-grok-pager --lib completions_cmd
 
       - name: cargo test --workspace
         id: test_workspace
+        if: always() && steps.check.outcome == 'success'
         continue-on-error: true
         run: |
           set +e
@@ -127,6 +129,7 @@ jobs:
 
       - name: cargo clippy --workspace --all-targets --all-features
         id: clippy
+        if: always() && steps.check.outcome == 'success'
         continue-on-error: true
         run: |
           set +e
@@ -137,10 +140,12 @@ jobs:
 
       - name: cargo build -p xai-grok-pager-bin --release
         id: release_build
+        if: always() && steps.check.outcome == 'success'
         run: cargo build -p xai-grok-pager-bin --release
 
       - name: Runtime identity and update isolation
         id: runtime
+        if: always() && steps.release_build.outcome == 'success'
         run: |
           set -euxo pipefail
           BIN=./target/release/tracer
