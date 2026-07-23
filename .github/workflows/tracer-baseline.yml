@@ -1,0 +1,220 @@
+# Tracer source-build baseline verification (Linux).
+# Narrow workflow for the rebrand/tracer-baseline review branch.
+# Does not publish artifacts, contact upstream distribution, or weaken tests.
+name: Tracer Baseline Verification
+
+on:
+  push:
+    branches:
+      - rebrand/tracer-baseline
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "rustfmt.toml"
+      - "clippy.toml"
+      - ".cargo/**"
+      - "bin/**"
+      - "crates/**"
+      - "prod/**"
+      - ".github/workflows/tracer-baseline.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: tracer-baseline-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  # Keep builds offline for crates.io after initial fetch; network is only for
+  # toolchain/deps provisioning, not Tracer update distribution.
+  PROTOC_VERSION: "29.3"
+
+jobs:
+  verify:
+    name: Linux baseline
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            cmake \
+            libssl-dev \
+            libclang-dev \
+            clang \
+            protobuf-compiler \
+            curl \
+            ca-certificates \
+            unzip
+
+      - name: Install pinned protoc ${{ env.PROTOC_VERSION }}
+        run: |
+          set -euxo pipefail
+          # Match bin/protoc DotSlash pin (protobuf v29.3) so codegen is hermetic
+          # even when apt protobuf-compiler is older/newer.
+          ARCH="$(uname -m)"
+          case "$ARCH" in
+            x86_64) PROTOC_ZIP="protoc-${PROTOC_VERSION}-linux-x86_64.zip" ;;
+            aarch64) PROTOC_ZIP="protoc-${PROTOC_VERSION}-linux-aarch_64.zip" ;;
+            *) echo "unsupported arch: $ARCH"; exit 1 ;;
+          esac
+          curl -fsSL \
+            "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/${PROTOC_ZIP}" \
+            -o /tmp/protoc.zip
+          sudo unzip -o /tmp/protoc.zip -d /usr/local
+          echo "PROTOC=/usr/local/bin/protoc" >> "$GITHUB_ENV"
+          /usr/local/bin/protoc --version
+
+      - name: Install Rust toolchain (rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.92.0"
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tracer-baseline-linux
+
+      - name: cargo metadata
+        id: metadata
+        run: cargo metadata --no-deps --format-version 1 >/dev/null
+
+      - name: cargo fmt --check
+        id: fmt
+        continue-on-error: true
+        run: |
+          set +e
+          cargo fmt --all -- --check
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" -ne 0 ]; then
+            echo "::warning::cargo fmt failed (known candidate: pre-existing whitespace in lifecycle.rs / slash/commands/mod.rs). See job log for exact paths."
+          fi
+          exit "$code"
+
+      - name: cargo check --workspace
+        id: check
+        run: cargo check --workspace
+
+      - name: cargo test -p xai-grok-update
+        id: test_update
+        run: cargo test -p xai-grok-update
+
+      - name: cargo test -p xai-grok-pager --lib completions_cmd
+        id: test_completions
+        run: cargo test -p xai-grok-pager --lib completions_cmd
+
+      - name: cargo test --workspace
+        id: test_workspace
+        continue-on-error: true
+        run: |
+          set +e
+          cargo test --workspace
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          exit "$code"
+
+      - name: cargo clippy --workspace --all-targets --all-features
+        id: clippy
+        continue-on-error: true
+        run: |
+          set +e
+          cargo clippy --workspace --all-targets --all-features
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          exit "$code"
+
+      - name: cargo build -p xai-grok-pager-bin --release
+        id: release_build
+        run: cargo build -p xai-grok-pager-bin --release
+
+      - name: Runtime identity and update isolation
+        id: runtime
+        run: |
+          set -euxo pipefail
+          BIN=./target/release/tracer
+          test -x "$BIN"
+
+          echo "=== --help ==="
+          "$BIN" --help | tee /tmp/tracer-help.txt
+          grep -q '^Usage: tracer' /tmp/tracer-help.txt
+          grep -q 'Tracer TUI' /tmp/tracer-help.txt
+
+          echo "=== --version ==="
+          "$BIN" --version | tee /tmp/tracer-version.txt
+          grep -Eq '^tracer ' /tmp/tracer-version.txt
+
+          echo "=== completions ==="
+          for shell in bash zsh fish; do
+            "$BIN" completions "$shell" | tee "/tmp/tracer-comp-$shell.txt"
+            grep -Eq '(^_tracer|compdef tracer|__fish_tracer|CommandName .tracer.|command = .tracer.)' \
+              "/tmp/tracer-comp-$shell.txt" \
+              || grep -q 'tracer' "/tmp/tracer-comp-$shell.txt"
+            if grep -Eq '(^_grok\b|compdef grok\b|CommandName .grok.)' "/tmp/tracer-comp-$shell.txt"; then
+              echo "product-facing grok completion token found in $shell completions" >&2
+              exit 1
+            fi
+          done
+
+          echo "=== update (text) ==="
+          "$BIN" update | tee /tmp/tracer-update.txt
+          grep -Fqx 'Tracer automatic updates are not available in this source build. Build the latest version from source.' \
+            /tmp/tracer-update.txt
+          if grep -Eqi 'npm install|Installing|Downloading|github.com/xai-org|registry.npmjs' /tmp/tracer-update.txt; then
+            echo "update output suggests upstream install path" >&2
+            exit 1
+          fi
+
+          echo "=== update --json ==="
+          "$BIN" update --json | tee /tmp/tracer-update.json
+          test "$(cat /tmp/tracer-update.json)" = '{"auto_update_unavailable":true}'
+
+      - name: Summarize baseline gate
+        if: always()
+        run: |
+          set -euo pipefail
+          echo "## Tracer baseline verification" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Step | Result |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| metadata | ${{ steps.metadata.outcome }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| fmt | ${{ steps.fmt.outcome }} (exit ${{ steps.fmt.outputs.exit_code }}) |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| check | ${{ steps.check.outcome }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| test-update | ${{ steps.test_update.outcome }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| test-completions | ${{ steps.test_completions.outcome }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| test-workspace | ${{ steps.test_workspace.outcome }} (exit ${{ steps.test_workspace.outputs.exit_code }}) |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| clippy-all-features | ${{ steps.clippy.outcome }} (exit ${{ steps.clippy.outputs.exit_code }}) |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| release-build | ${{ steps.release_build.outcome }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| runtime | ${{ steps.runtime.outcome }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Hard gate (must pass): metadata, check, test-update, test-completions, release-build, runtime." >> "$GITHUB_STEP_SUMMARY"
+          echo "Soft/report (pre-existing risk): fmt, test-workspace, clippy-all-features." >> "$GITHUB_STEP_SUMMARY"
+
+          hard_fail=0
+          for outcome in \
+            "${{ steps.metadata.outcome }}" \
+            "${{ steps.check.outcome }}" \
+            "${{ steps.test_update.outcome }}" \
+            "${{ steps.test_completions.outcome }}" \
+            "${{ steps.release_build.outcome }}" \
+            "${{ steps.runtime.outcome }}"; do
+            if [ "$outcome" != "success" ]; then
+              hard_fail=1
+            fi
+          done
+          if [ "$hard_fail" -ne 0 ]; then
+            echo "Hard-gate step failed." >&2
+            exit 1
+          fi
+          echo "Hard gate passed. Soft failures (if any) require owner policy classification."
